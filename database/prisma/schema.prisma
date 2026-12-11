@@ -1,0 +1,273 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum IPAStatus {
+  UPLOADED
+  ANALYZING
+  ANALYZED
+  FAILED
+  DELETED
+}
+
+enum SigningType {
+  PERSONAL_DEVELOPMENT
+  AD_HOC
+  ORGANIZATIONAL
+}
+
+enum SigningJobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
+enum InstallationStatus {
+  PENDING
+  MANIFEST_READY
+  INSTALLING
+  INSTALLED
+  FAILED
+}
+
+enum NotificationType {
+  INFO
+  WARNING
+  EXPIRY_REMINDER
+  SIGNING_COMPLETE
+  SIGNING_FAILED
+  SECURITY
+}
+
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  email         String    @unique
+  passwordHash  String
+  name          String?
+  role          UserRole  @default(USER)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions      Session[]
+  apps          App[]
+  ipaFiles      IPAFile[]
+  devices       Device[]
+  certificates  Certificate[]
+  profiles      ProvisioningProfile[]
+  signingJobs   SigningJob[]
+  installations Installation[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@index([email])
+}
+
+model Session {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @db.Uuid
+  refreshTokenHash String   @unique
+  userAgent        String?
+  ipAddress        String?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime @default(now())
+
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model App {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @db.Uuid
+  bundleId         String
+  name             String
+  latestVersion    String?
+  iconUrl          String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ipaFiles         IPAFile[]
+  installations    Installation[]
+
+  @@unique([userId, bundleId])
+  @@index([bundleId])
+}
+
+model IPAFile {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  appId            String?   @db.Uuid
+  originalFilename String
+  storageKey       String    @unique
+  sizeBytes        BigInt
+  sha256           String
+  status           IPAStatus @default(UPLOADED)
+  bundleId         String?
+  appName          String?
+  version          String?
+  buildNumber      String?
+  minOsVersion     String?
+  metadataJson     Json?
+  retentionUntil   DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  app              App?      @relation(fields: [appId], references: [id], onDelete: SetNull)
+  signingJobs      SigningJob[]
+
+  @@index([userId])
+  @@index([sha256])
+  @@index([status])
+}
+
+model Device {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @db.Uuid
+  name             String
+  udid             String
+  model            String?
+  osVersion        String?
+  isEligible       Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  installations    Installation[]
+
+  @@unique([userId, udid])
+  @@index([udid])
+}
+
+model Certificate {
+  id               String      @id @default(uuid()) @db.Uuid
+  userId           String      @db.Uuid
+  name             String
+  signingType      SigningType
+  serialNumber     String
+  fingerprintSha256 String
+  encryptedP12Key  String
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  user             User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  signingJobs      SigningJob[]
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model ProvisioningProfile {
+  id               String      @id @default(uuid()) @db.Uuid
+  userId           String      @db.Uuid
+  name             String
+  uuid             String
+  bundleIdPattern  String
+  teamId           String
+  signingType      SigningType
+  storageKey       String
+  expiresAt        DateTime
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  user             User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  signingJobs      SigningJob[]
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model SigningJob {
+  id                    String           @id @default(uuid()) @db.Uuid
+  userId                String           @db.Uuid
+  ipaFileId             String           @db.Uuid
+  certificateId         String           @db.Uuid
+  provisioningProfileId String           @db.Uuid
+  signingType           SigningType
+  status                SigningJobStatus @default(QUEUED)
+  signedStorageKey      String?
+  errorMessage          String?
+  logs                  String?
+  expiresAt             DateTime?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  user                  User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ipaFile               IPAFile             @relation(fields: [ipaFileId], references: [id], onDelete: Cascade)
+  certificate           Certificate         @relation(fields: [certificateId], references: [id], onDelete: Restrict)
+  provisioningProfile   ProvisioningProfile @relation(fields: [provisioningProfileId], references: [id], onDelete: Restrict)
+  installations         Installation[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+model Installation {
+  id               String             @id @default(uuid()) @db.Uuid
+  userId           String             @db.Uuid
+  appId            String?            @db.Uuid
+  signingJobId     String?            @db.Uuid
+  deviceId         String?            @db.Uuid
+  manifestUrl      String?
+  status           InstallationStatus @default(PENDING)
+  errorMessage     String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  user             User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  app              App?        @relation(fields: [appId], references: [id], onDelete: SetNull)
+  signingJob       SigningJob? @relation(fields: [signingJobId], references: [id], onDelete: SetNull)
+  device           Device?     @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([status])
+}
+
+model Notification {
+  id               String           @id @default(uuid()) @db.Uuid
+  userId           String           @db.Uuid
+  type             NotificationType @default(INFO)
+  title            String
+  message          String
+  isRead           Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+}
+
+model AuditLog {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String?  @db.Uuid
+  action           String
+  resourceType     String?
+  resourceId       String?
+  ipAddress        String?
+  metadata         Json?
+  createdAt        DateTime @default(now())
+
+  user             User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
